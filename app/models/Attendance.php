@@ -6,7 +6,6 @@ class Attendance extends Model {
 
     private function normalizeStatus($status): string {
         $status = trim((string)$status);
-        // Accept multiple casings from UI
         $lower = strtolower($status);
         return match ($lower) {
             'present' => 'Present',
@@ -27,9 +26,14 @@ class Attendance extends Model {
         $attendanceDate = $data['attendance_date']; // expected Y-m-d
         $status = $this->normalizeStatus($data['status']);
 
-        // Update existing (if any), otherwise insert.
         // NOTE: your current DB schema uses the column name `date`.
-        $stmt = $this->db->prepare("SELECT id FROM attendance WHERE student_id = :student_id AND course_id = :course_id AND date = :attendance_date");
+        $stmt = $this->db->prepare(
+            "SELECT id
+             FROM attendance
+             WHERE student_id = :student_id
+               AND course_id = :course_id
+               AND date = :attendance_date"
+        );
         $stmt->execute([
             ':student_id' => $studentId,
             ':course_id' => $courseId,
@@ -37,7 +41,14 @@ class Attendance extends Model {
         ]);
 
         if ($stmt->fetch()) {
-            $update = $this->db->prepare("UPDATE attendance SET status = :status, lecturer_id = :lecturer_id WHERE student_id = :student_id AND course_id = :course_id AND date = :attendance_date");
+            $update = $this->db->prepare(
+                "UPDATE attendance
+                 SET status = :status,
+                     lecturer_id = :lecturer_id
+                 WHERE student_id = :student_id
+                   AND course_id = :course_id
+                   AND date = :attendance_date"
+            );
             return $update->execute([
                 ':status' => $status,
                 ':lecturer_id' => $lecturerId,
@@ -47,7 +58,10 @@ class Attendance extends Model {
             ]);
         }
 
-        $insert = $this->db->prepare("INSERT INTO attendance (student_id, course_id, lecturer_id, date, status) VALUES (:student_id, :course_id, :lecturer_id, :attendance_date, :status)");
+        $insert = $this->db->prepare(
+            "INSERT INTO attendance (student_id, course_id, lecturer_id, date, status)
+             VALUES (:student_id, :course_id, :lecturer_id, :attendance_date, :status)"
+        );
         return $insert->execute([
             ':student_id' => $studentId,
             ':course_id' => $courseId,
@@ -55,7 +69,6 @@ class Attendance extends Model {
             ':attendance_date' => $attendanceDate,
             ':status' => $status,
         ]);
-
     }
 
     public function getAttendanceByCourse($courseId) {
@@ -65,7 +78,7 @@ class Attendance extends Model {
              JOIN students s ON a.student_id = s.id
              JOIN users u ON s.user_id = u.id
              WHERE a.course_id = :course_id
-             ORDER BY a.date DESC
+             ORDER BY a.date DESC"
         );
         $stmt->execute([':course_id' => $courseId]);
         return $stmt->fetchAll();
@@ -77,7 +90,7 @@ class Attendance extends Model {
              FROM attendance a
              JOIN courses c ON a.course_id = c.id
              WHERE a.student_id = :student_id
-             ORDER BY a.date DESC
+             ORDER BY a.date DESC"
         );
         $stmt->execute([':student_id' => (int)$studentId]);
         return $stmt->fetchAll();
@@ -180,7 +193,7 @@ class Attendance extends Model {
                     SUM(CASE WHEN status = 'Absent' THEN 1 ELSE 0 END) as absent,
                     ROUND((SUM(CASE WHEN status = 'Present' THEN 1 ELSE 0 END) / NULLIF(COUNT(*), 0)) * 100, 2) as percentage
                  FROM attendance
-                 WHERE date = :attendance_date
+                 WHERE date = :attendance_date"
             );
             $stmt->execute([':attendance_date' => $date]);
             $result = $stmt->fetch();
@@ -212,7 +225,7 @@ class Attendance extends Model {
              FROM attendance a
              WHERE YEAR(a.date) = :year AND MONTH(a.date) = :month
              GROUP BY DATE(a.date)
-             ORDER BY a.date ASC
+             ORDER BY a.date ASC"
         );
         $stmt->execute([':year' => (int)$year, ':month' => (int)$month]);
         return $stmt->fetchAll();
