@@ -57,6 +57,8 @@ class LecturerController extends Controller {
             $students = $courseModel->getStudents($courseId);
             
             // Get existing attendance for this date
+            // Use the same column name that Attendance model writes to.
+            // If your DB schema still uses `date`, update it (preferred) rather than changing code.
             $stmt = $this->db->prepare("
                 SELECT student_id, status FROM attendance 
                 WHERE course_id = :course_id AND date = :date
@@ -78,9 +80,9 @@ class LecturerController extends Controller {
                 $attendanceModel->recordAttendance([
                     'student_id' => $studentId,
                     'course_id' => $courseId,
-                    'date' => $date,
+                    'attendance_date' => $date,
                     'status' => $status,
-                    'recorded_by' => $this->lecturerId
+                    'lecturer_id' => $this->lecturerId
                 ]);
             }
             

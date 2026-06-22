@@ -9,8 +9,20 @@ define('DB_NAME', 'uas_mvc');
 define('DB_USER', 'root');
 define('DB_PASS', '');
 
-// Application URL (change this to your local path)
-define('BASE_URL', 'http://localhost/uas_mvc/public/');
+// Application URL (dynamic: scheme + host + app directory + /public/)
+$protocol = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') ? 'https' : 'http';
+$host = $_SERVER['HTTP_HOST'] ?? 'localhost';
+$scriptDir = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/')), '/');
+// SCRIPT_NAME should point to /public/index.php
+$baseDir = $scriptDir;
+if (basename($baseDir) === 'public') {
+    // keep /public
+} else {
+    // if index.php not in /public, still append /public
+    $baseDir .= '/public';
+}
+$baseUrl = $protocol . '://' . $host . $baseDir . '/';
+define('BASE_URL', $baseUrl);
 
 // Application name
 define('APP_NAME', 'University Attendance System');

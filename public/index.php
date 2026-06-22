@@ -31,6 +31,38 @@ if (session_status() === PHP_SESSION_NONE) {
     session_start();
 }
 
+// =====================================================
+// LOAD APP SETTINGS (DB) + APPLY TIMEZONE
+// =====================================================
+require_once __DIR__ . '/../app/models/Setting.php';
+
+try {
+    $settingModel = new Setting();
+    $GLOBALS['app_settings'] = $settingModel->getAll();
+
+    $timezone = $GLOBALS['app_settings']['timezone'] ?? null;
+    if (!empty($timezone)) {
+        // Some timezone values may not be supported by the PHP build.
+        // Keep the DB value unchanged, but map known alternatives to a supported one.
+        $timezoneMap = [
+            'Africa/Hargeisa' => 'Africa/Mogadishu',
+        ];
+
+        $effectiveTz = $timezoneMap[$timezone] ?? $timezone;
+
+        try {
+            date_default_timezone_set($effectiveTz);
+        } catch (Exception $e) {
+            // If invalid timezone is provided, keep the config-based timezone.
+        }
+    }
+
+} catch (Exception $e) {
+    // Keep default timezone from config/config.php if DB settings cannot be loaded.
+    $GLOBALS['app_settings'] = $GLOBALS['app_settings'] ?? [];
+}
+
+
 // Get requested path (without query string)
 $fullUri = $_SERVER['REQUEST_URI'];
 $path = parse_url($fullUri, PHP_URL_PATH);

@@ -146,9 +146,9 @@
             
             <div class="demo-info">
                 <strong>Demo Credentials:</strong><br>
-                Admin: admin@uas.com / admin123<br>
-                Lecturer: khaalid@uas.com / lecturer123<br>
-                Student: khalid@student.com / 2024/CS/001
+                Admin: admin@uas.com / admin<br>
+                Lecturer: maxamed@uas.com / LEC001<br>
+                Student: khaalid@student.com / student
             </div>
         </div>
     </div>

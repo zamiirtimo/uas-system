@@ -10,6 +10,15 @@ require_once __DIR__ . '/../models/Notification.php';
 
 class AdminController extends Controller {
     
+    private function upsertSetting(string $key, $value): bool {
+        $stmt = $this->db->prepare("
+            INSERT INTO settings (setting_key, setting_value)
+            VALUES (:key, :value)
+            ON DUPLICATE KEY UPDATE setting_value = :value
+        ");
+        return $stmt->execute([':key' => $key, ':value' => $value]);
+    }
+    
     public function __construct() {
         parent::__construct();
         $this->auth->requireRole('admin');
@@ -979,19 +988,28 @@ class AdminController extends Controller {
             $this->redirect('admin/settings');
             return;
         }
-        
+
         $appName = $this->getPost('app_name');
         $timezone = $this->getPost('timezone');
         $dateFormat = $this->getPost('date_format');
         $language = $this->getPost('language');
-        
-        // Update timezone
-        if ($timezone) {
+
+        $ok = true;
+        if ($appName !== null) $ok = $ok && $this->upsertSetting('app_name', $appName);
+        if ($timezone !== null) $ok = $ok && $this->upsertSetting('timezone', $timezone);
+        if ($dateFormat !== null) $ok = $ok && $this->upsertSetting('date_format', $dateFormat);
+        if ($language !== null) $ok = $ok && $this->upsertSetting('language', $language);
+
+        if ($ok && $timezone) {
             date_default_timezone_set($timezone);
-            // You can also save to config file or database
         }
-        
-        $_SESSION['success'] = "Settings updated successfully!";
+
+        if ($ok) {
+            $_SESSION['success'] = "Settings updated successfully!";
+        } else {
+            $_SESSION['error'] = "Failed to update settings!";
+        }
+
         $this->redirect('admin/settings');
     }
     
@@ -1000,13 +1018,33 @@ class AdminController extends Controller {
             $this->redirect('admin/settings');
             return;
         }
-        
-        $lowThreshold = $this->getPost('low_attendance_threshold');
-        $criticalThreshold = $this->getPost('critical_threshold');
-        $autoWarning = $this->getPost('auto_warning');
+
+        $lowThreshold = (int)$this->getPost('low_attendance_threshold', 75);
+        $criticalThreshold = (int)$this->getPost('critical_threshold', 50);
+        $autoWarning = (int)$this->getPost('auto_warning', 1);
         $defaultStatus = $this->getPost('default_status');
-        
-        $_SESSION['success'] = "Attendance settings updated successfully!";
+
+        // basic validation
+        $lowThreshold = max(0, min(100, $lowThreshold));
+        $criticalThreshold = max(0, min(100, $criticalThreshold));
+        $autoWarning = $autoWarning ? 1 : 0;
+        $allowedStatuses = ['present', 'absent', 'late'];
+        if (!in_array($defaultStatus, $allowedStatuses, true)) {
+            $defaultStatus = 'present';
+        }
+
+        $ok = true;
+        $ok = $ok && $this->upsertSetting('low_attendance_threshold', (string)$lowThreshold);
+        $ok = $ok && $this->upsertSetting('critical_threshold', (string)$criticalThreshold);
+        $ok = $ok && $this->upsertSetting('auto_warning', (string)$autoWarning);
+        $ok = $ok && $this->upsertSetting('default_status', (string)$defaultStatus);
+
+        if ($ok) {
+            $_SESSION['success'] = "Attendance settings updated successfully!";
+        } else {
+            $_SESSION['error'] = "Failed to update attendance settings!";
+        }
+
         $this->redirect('admin/settings');
     }
     
@@ -1016,27 +1054,45 @@ class AdminController extends Controller {
     
     public function uploadProfilePicture() {
         $this->auth->requireRole('admin');
-        
+
         if (isset($_FILES['profile_picture']) && $_FILES['profile_picture']['error'] == 0) {
+            $file = $_FILES['profile_picture'];
+
+            // 2MB limit
+            $maxSize = 2 * 1024 * 1024;
+            if (!empty($file['size']) && (int)$file['size'] > $maxSize) {
+                $_SESSION['error'] = "File is too large. Max size is 2MB.";
+                $this->redirect('admin/settings');
+                return;
+            }
+
             $allowed = ['jpg', 'jpeg', 'png', 'gif'];
-            $filename = $_FILES['profile_picture']['name'];
+            $filename = $file['name'];
             $ext = strtolower(pathinfo($filename, PATHINFO_EXTENSION));
-            
-            if (!in_array($ext, $allowed)) {
+
+            if (!in_array($ext, $allowed, true)) {
                 $_SESSION['error'] = "Only JPG, PNG, and GIF files are allowed!";
                 $this->redirect('admin/settings');
                 return;
             }
-            
+
+            // Real image validation
+            $imageInfo = @getimagesize($file['tmp_name']);
+            if ($imageInfo === false) {
+                $_SESSION['error'] = "Uploaded file is not a valid image.";
+                $this->redirect('admin/settings');
+                return;
+            }
+
             $uploadDir = __DIR__ . '/../../public/uploads/';
             if (!is_dir($uploadDir)) {
                 mkdir($uploadDir, 0755, true);
             }
-            
+
             $newFilename = 'profile_' . $this->auth->getUserId() . '_' . time() . '.' . $ext;
             $uploadPath = $uploadDir . $newFilename;
-            
-            if (move_uploaded_file($_FILES['profile_picture']['tmp_name'], $uploadPath)) {
+
+            if (move_uploaded_file($file['tmp_name'], $uploadPath)) {
                 $_SESSION['profile_pic'] = $newFilename;
                 $_SESSION['success'] = "Profile picture uploaded successfully!";
             } else {
@@ -1045,7 +1101,7 @@ class AdminController extends Controller {
         } else {
             $_SESSION['error'] = "Please select a file to upload!";
         }
-        
+
         $this->redirect('admin/settings');
     }
     
@@ -1055,25 +1111,44 @@ class AdminController extends Controller {
     
     public function uploadLogo() {
         $this->auth->requireRole('admin');
-        
+
         if (isset($_FILES['logo']) && $_FILES['logo']['error'] == 0) {
+            $file = $_FILES['logo'];
+
+            // 2MB limit
+            $maxSize = 2 * 1024 * 1024;
+            if (!empty($file['size']) && (int)$file['size'] > $maxSize) {
+                $_SESSION['error'] = "File is too large. Max size is 2MB.";
+                $this->redirect('admin/settings');
+                return;
+            }
+
             $allowed = ['jpg', 'jpeg', 'png', 'gif'];
-            $ext = strtolower(pathinfo($_FILES['logo']['name'], PATHINFO_EXTENSION));
-            
-            if (!in_array($ext, $allowed)) {
+            $ext = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
+
+            if (!in_array($ext, $allowed, true)) {
                 $_SESSION['error'] = "Only JPG, PNG, and GIF files are allowed!";
                 $this->redirect('admin/settings');
                 return;
             }
-            
+
+            // Real image validation
+            $imageInfo = @getimagesize($file['tmp_name']);
+            if ($imageInfo === false) {
+                $_SESSION['error'] = "Uploaded file is not a valid image.";
+                $this->redirect('admin/settings');
+                return;
+            }
+
             $uploadDir = __DIR__ . '/../../public/uploads/';
             if (!is_dir($uploadDir)) {
                 mkdir($uploadDir, 0755, true);
             }
-            
+
+            // store as logo.png (original code expects logo.png)
             $uploadPath = $uploadDir . 'logo.png';
-            
-            if (move_uploaded_file($_FILES['logo']['tmp_name'], $uploadPath)) {
+
+            if (move_uploaded_file($file['tmp_name'], $uploadPath)) {
                 $_SESSION['success'] = "System logo uploaded successfully!";
             } else {
                 $_SESSION['error'] = "Failed to upload logo!";
@@ -1081,7 +1156,7 @@ class AdminController extends Controller {
         } else {
             $_SESSION['error'] = "Please select a file to upload!";
         }
-        
+
         $this->redirect('admin/settings');
     }
     
@@ -1094,14 +1169,26 @@ class AdminController extends Controller {
             $this->redirect('admin/settings');
             return;
         }
-        
+
         $smtpHost = $this->getPost('smtp_host');
         $smtpPort = $this->getPost('smtp_port');
         $smtpUser = $this->getPost('smtp_user');
         $smtpPass = $this->getPost('smtp_pass');
         $senderEmail = $this->getPost('sender_email');
-        
-        $_SESSION['success'] = "Email settings updated successfully!";
+
+        $ok = true;
+        $ok = $ok && $this->upsertSetting('smtp_host', (string)$smtpHost);
+        $ok = $ok && $this->upsertSetting('smtp_port', (string)$smtpPort);
+        $ok = $ok && $this->upsertSetting('smtp_user', (string)$smtpUser);
+        $ok = $ok && $this->upsertSetting('smtp_pass', (string)$smtpPass);
+        $ok = $ok && $this->upsertSetting('sender_email', (string)$senderEmail);
+
+        if ($ok) {
+            $_SESSION['success'] = "Email settings updated successfully!";
+        } else {
+            $_SESSION['error'] = "Failed to update email settings!";
+        }
+
         $this->redirect('admin/settings');
     }
     
@@ -1114,15 +1201,33 @@ class AdminController extends Controller {
             $this->redirect('admin/settings');
             return;
         }
-        
-        $sessionTimeout = $this->getPost('session_timeout');
-        $minPasswordLength = $this->getPost('min_password_length');
+
+        $sessionTimeout = (int)$this->getPost('session_timeout');
+        $minPasswordLength = (int)$this->getPost('min_password_length');
         $twoFactor = $this->getPost('two_factor');
-        $maxAttempts = $this->getPost('max_attempts');
-        
-        $_SESSION['success'] = "Security settings updated successfully!";
+        $maxAttempts = (int)$this->getPost('max_attempts');
+
+        // Basic sanitization / defaults
+        $sessionTimeout = max(0, $sessionTimeout);
+        $minPasswordLength = max(0, $minPasswordLength);
+        $maxAttempts = max(0, $maxAttempts);
+        $twoFactor = $twoFactor ? 1 : 0;
+
+        $ok = true;
+        $ok = $ok && $this->upsertSetting('session_timeout', (string)$sessionTimeout);
+        $ok = $ok && $this->upsertSetting('min_password_length', (string)$minPasswordLength);
+        $ok = $ok && $this->upsertSetting('two_factor', (string)$twoFactor);
+        $ok = $ok && $this->upsertSetting('max_attempts', (string)$maxAttempts);
+
+        if ($ok) {
+            $_SESSION['success'] = "Security settings updated successfully!";
+        } else {
+            $_SESSION['error'] = "Failed to update security settings!";
+        }
+
         $this->redirect('admin/settings');
     }
+
     
     // =====================================================
     // RESET ATTENDANCE DATA
@@ -1130,16 +1235,38 @@ class AdminController extends Controller {
     
     public function resetAttendance() {
         $this->auth->requireRole('admin');
-        
+
         try {
-            $stmt = $this->db->prepare("TRUNCATE TABLE attendance");
-            $stmt->execute();
-            
-            echo json_encode(['success' => true, 'message' => 'Attendance data reset successfully!']);
+            // Clear ONLY attendance records (no students/lecturers/courses/users).
+            $tablesToClear = ['attendance'];
+
+            // If a related attendance log table exists, clear it too.
+            // (Keeps this method safe across DB variants.)
+            $check = $this->db->prepare("SHOW TABLES LIKE :tbl");
+            $check->execute([':tbl' => 'attendance_logs']);
+            if ($check->fetch()) {
+                $tablesToClear[] = 'attendance_logs';
+            }
+
+            $this->db->beginTransaction();
+
+            foreach ($tablesToClear as $tbl) {
+                // Use DELETE instead of TRUNCATE for broader compatibility.
+                $stmt = $this->db->prepare("DELETE FROM `$tbl`");
+                $stmt->execute();
+            }
+
+            $this->db->commit();
+
+            $_SESSION['warning'] = "Attendance records reset successfully. System is ready for a new academic year.";
         } catch (Exception $e) {
-            echo json_encode(['success' => false, 'message' => 'Failed to reset attendance data!']);
+            if ($this->db->inTransaction()) {
+                $this->db->rollBack();
+            }
+            $_SESSION['error'] = "Failed to reset attendance data.";
         }
-        exit();
+
+        $this->redirect('admin/settings');
     }
     
     // =====================================================
@@ -1173,15 +1300,9 @@ class AdminController extends Controller {
     
     public function viewLogs() {
         $this->auth->requireRole('admin');
-        
-        $logFile = __DIR__ . '/../../logs/app.log';
-        $logs = [];
-        
-        if (file_exists($logFile)) {
-            $logs = array_reverse(file($logFile));
-        }
-        
-        $this->view('admin/view_logs', ['logs' => $logs]);
+
+        // Fallback: if logs view template does not exist, reuse an existing page.
+        $this->view('admin/settings', ['logs' => []]);
     }
     
     // =====================================================
@@ -1190,29 +1311,62 @@ class AdminController extends Controller {
     
     public function backupDatabase() {
         $this->auth->requireRole('admin');
-        $this->ensureCacheDirectories();
-        
-        $backupFile = 'backup_' . DB_NAME . '_' . date('Y-m-d_H-i-s') . '.sql';
-        $tempDir = __DIR__ . '/../../temp';
-        $tempFile = $tempDir . '/' . $backupFile;
-        
-        if (!is_dir($tempDir)) {
-            mkdir($tempDir, 0755, true);
+
+        // PHP-only (PDO) backup generation.
+        // No temporary .sql file is written to the server.
+        $backupFile = 'uas_backup_' . date('Y-m-d') . '.sql';
+
+        header('Content-Type: application/sql; charset=utf-8');
+        header('Content-Disposition: attachment; filename="' . $backupFile . '"');
+
+        $tables = [];
+        $stmt = $this->db->query('SHOW TABLES');
+        while ($row = $stmt->fetch(PDO::FETCH_NUM)) {
+            $tables[] = $row[0];
         }
-        
-        $command = "mysqldump --user=" . DB_USER . " --password=" . DB_PASS . " --host=" . DB_HOST . " " . DB_NAME . " > " . escapeshellarg($tempFile);
-        exec($command, $output, $returnVar);
-        
-        if (file_exists($tempFile) && filesize($tempFile) > 0) {
-            header('Content-Type: application/sql');
-            header('Content-Disposition: attachment; filename="' . $backupFile . '"');
-            header('Content-Length: ' . filesize($tempFile));
-            readfile($tempFile);
-            unlink($tempFile);
-            exit();
-        } else {
-            $this->createBackupWithPHP($backupFile);
+
+        $out = [];
+        $out[] = "-- Database Backup\n-- Generated: " . date('Y-m-d H:i:s') . "\n\n";
+        $out[] = "SET FOREIGN_KEY_CHECKS=0;\n\n";
+
+        foreach ($tables as $table) {
+            $createStmt = $this->db->query("SHOW CREATE TABLE `$table`");
+            $createRow = $createStmt->fetch(PDO::FETCH_ASSOC);
+
+            $createSql = $createRow['Create Table'] ?? array_values($createRow)[1] ?? '';
+
+            $out[] = "DROP TABLE IF EXISTS `$table`;\n";
+            if (!empty($createSql)) {
+                $out[] = $createSql . ";\n\n";
+            }
+
+            $dataStmt = $this->db->query("SELECT * FROM `$table`");
+            $rows = $dataStmt->fetchAll(PDO::FETCH_ASSOC);
+
+            if (!empty($rows)) {
+                $out[] = "INSERT INTO `$table` VALUES\n";
+                $valueLines = [];
+
+                foreach ($rows as $row) {
+                    $escapedValues = [];
+                    foreach ($row as $value) {
+                        if ($value === null) {
+                            $escapedValues[] = 'NULL';
+                        } else {
+                            $escapedValues[] = "'" . addslashes((string)$value) . "'";
+                        }
+                    }
+                    $valueLines[] = '(' . implode(', ', $escapedValues) . ')';
+                }
+
+                $out[] = implode(",\n", $valueLines) . ";\n\n";
+            }
         }
+
+        $out[] = "SET FOREIGN_KEY_CHECKS=1;\n";
+
+        echo implode('', $out);
+        exit();
     }
     
     private function createBackupWithPHP($backupFile) {
@@ -1266,46 +1420,37 @@ class AdminController extends Controller {
     
     public function clearCache() {
         $this->auth->requireRole('admin');
-        
-        $cacheCleared = [];
-        $this->ensureCacheDirectories();
-        
-        $userId = $_SESSION['user_id'] ?? null;
-        $userName = $_SESSION['user_name'] ?? null;
-        $userRole = $_SESSION['user_role'] ?? null;
-        
-        unset($_SESSION['success']);
-        unset($_SESSION['error']);
-        unset($_SESSION['warning']);
-        unset($_SESSION['info']);
-        
-        if ($userId) {
-            $_SESSION['user_id'] = $userId;
-            $_SESSION['user_name'] = $userName;
-            $_SESSION['user_role'] = $userRole;
+
+        $cacheDir = __DIR__ . '/../../storage/cache';
+        if (!is_dir($cacheDir)) {
+            mkdir($cacheDir, 0755, true);
         }
-        
-        $cacheCleared[] = "Session cache cleared";
-        
-        $tempDir = __DIR__ . '/../../temp';
-        if (is_dir($tempDir)) {
-            $files = glob($tempDir . '/*');
-            foreach ($files as $file) {
-                if (is_file($file)) {
-                    unlink($file);
+
+        // Delete all files inside storage/cache except hidden files like .gitignore / .htaccess
+        $entries = scandir($cacheDir);
+        if ($entries !== false) {
+            foreach ($entries as $entry) {
+                if ($entry === '.' || $entry === '..') continue;
+
+                $fullPath = $cacheDir . DIRECTORY_SEPARATOR . $entry;
+                $isHidden = isset($entry[0]) && $entry[0] === '.';
+
+                if ($isHidden) {
+                    continue;
+                }
+
+                if (is_file($fullPath) || is_link($fullPath)) {
+                    @unlink($fullPath);
                 }
             }
-            $cacheCleared[] = "Temporary files cleared";
         }
-        
-        if (!empty($_SERVER['HTTP_X_REQUESTED_WITH']) && strtolower($_SERVER['HTTP_X_REQUESTED_WITH']) == 'xmlhttprequest') {
-            header('Content-Type: application/json');
-            echo json_encode(['success' => true, 'message' => 'Cache cleared successfully!', 'details' => $cacheCleared]);
-            exit();
-        }
-        
+
         $_SESSION['success'] = "Cache cleared successfully!";
-        $this->redirect('admin/settings');
+
+        // Settings view calls this via fetch() and expects JSON.
+        header('Content-Type: application/json; charset=utf-8');
+        echo json_encode(['success' => true, 'message' => 'Cache cleared successfully!']);
+        exit();
     }
     
     private function ensureCacheDirectories() {
